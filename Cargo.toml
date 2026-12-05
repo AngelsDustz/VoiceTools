@@ -1,0 +1,30 @@
+[package]
+name = "voicetools"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["audio"]
+# cpal needs ALSA dev headers on Linux; disable to build/test the rest without them.
+audio = ["dep:cpal"]
+
+[dependencies]
+cpal = { version = "0.18.2", optional = true }
+directories = "6.0.0"
+iced = { version = "0.14", features = ["canvas", "tokio"] }
+ringbuf = "0.6.0"
+rustfft = "6.4.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[lib]
+name = "voicetools"
+path = "src/lib.rs"
+
+[[bench]]
+name = "dsp"
+harness = false
