@@ -97,7 +97,7 @@ mod worker {
     use super::{Event, InputDevice};
     use crate::dsp::{self, pitch::PitchConfig};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use cpal::{SampleFormat, SizedSample};
+    use cpal::{BufferSize, ErrorKind, SampleFormat, SizedSample};
     use iced::futures::channel::mpsc::Sender;
     use ringbuf::{
         HeapRb,
@@ -122,7 +122,13 @@ mod worker {
                 }
             },
             move |e| {
-                let _ = err_tx.try_send(Event::Error(e.to_string()));
+                // cpal recovers from these by itself; anything else ends the session.
+                if !matches!(
+                    e.kind(),
+                    ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
+                ) {
+                    let _ = err_tx.try_send(Event::Error(e.to_string()));
+                }
             },
             None,
         )
@@ -166,17 +172,27 @@ mod worker {
         let supported = device.default_input_config().map_err(|e| e.to_string())?;
         let sample_rate = supported.sample_rate();
         let format = supported.sample_format();
-        let config: cpal::StreamConfig = supported.into();
+        let mut config: cpal::StreamConfig = supported.into();
 
-        let (prod, mut cons) = HeapRb::<f32>::new(sample_rate as usize).split(); // 1 s
-        let stream = match format {
-            SampleFormat::F32 => input_stream::<f32>(&device, config, prod, |s| s, tx.clone()),
-            SampleFormat::I16 => {
-                input_stream::<i16>(&device, config, prod, |s| s as f32 / 32768.0, tx.clone())
+        let open = |config: cpal::StreamConfig| {
+            let (prod, cons) = HeapRb::<f32>::new(sample_rate as usize).split(); // 1 s
+            let tx = tx.clone();
+            match format {
+                SampleFormat::F32 => input_stream::<f32>(&device, config, prod, |s| s, tx),
+                SampleFormat::I16 => {
+                    input_stream::<i16>(&device, config, prod, |s| s as f32 / 32768.0, tx)
+                }
+                other => return Err(format!("Unsupported sample format: {other}")),
             }
-            other => return Err(format!("Unsupported sample format: {other}")),
-        }
-        .map_err(|e| e.to_string())?;
+            .map(|stream| (stream, cons))
+            .map_err(|e| e.to_string())
+        };
+        // One hop per callback keeps frames evenly spaced; not every device allows it.
+        config.buffer_size = BufferSize::Fixed(dsp::HOP as u32);
+        let (stream, mut cons) = open(config).or_else(|_| {
+            config.buffer_size = BufferSize::Default;
+            open(config)
+        })?;
         stream.play().map_err(|e| e.to_string())?;
 
         tx.try_send(Event::Started {
@@ -186,23 +202,19 @@ mod worker {
         .map_err(|e| e.to_string())?;
 
         let cfg = PitchConfig::default();
-        let mut window: Vec<f32> = Vec::with_capacity(dsp::WINDOW + dsp::HOP * 2);
+        let mut framer = dsp::Framer::default();
         let mut scratch = [0.0f32; 1024];
-        let mut since_last = 0usize;
         loop {
             let n = cons.pop_slice(&mut scratch);
-            window.extend_from_slice(&scratch[..n]);
-            if window.len() > dsp::WINDOW {
-                window.drain(..window.len() - dsp::WINDOW);
-            }
-            since_last += n;
-            if window.len() == dsp::WINDOW && since_last >= dsp::HOP {
-                since_last = 0;
-                let a = dsp::analyze(&window, sample_rate as f32, &cfg);
-                match tx.try_send(Event::Frame(a)) {
-                    Err(e) if e.is_disconnected() => return Ok(()), // UI stopped listening
-                    _ => {} // full: drop the frame rather than lag behind
-                }
+            let mut disconnected = false;
+            framer.push(&scratch[..n], |window| {
+                let a = dsp::analyze(window, sample_rate as f32, &cfg);
+                // Full channel: drop the frame rather than lag behind.
+                disconnected |=
+                    matches!(tx.try_send(Event::Frame(a)), Err(e) if e.is_disconnected());
+            });
+            if disconnected {
+                return Ok(()); // UI stopped listening
             }
             if n == 0 {
                 std::thread::sleep(Duration::from_millis(5));

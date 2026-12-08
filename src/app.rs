@@ -7,7 +7,10 @@ use crate::domain::{
     range::Range,
     targets::{TargetUnit, Targets},
 };
-use crate::dsp::{Analysis, smoothing};
+use crate::dsp::{
+    Analysis,
+    smoothing::{self, PitchTracker},
+};
 use crate::storage::config::{self, Config};
 use crate::ui::{style, tabs, theme::AppTheme};
 use iced::widget::{Space, button, column, container, row, text};
@@ -65,6 +68,8 @@ pub struct State {
     pub listening: bool,
     pub status: Status,
     pub latest: Analysis,
+    /// Filters raw pitch before it reaches readouts, graphs and range.
+    pub pitch_tracker: PitchTracker,
     pub pitch_history: Vec<Option<f32>>,
     /// Smoothed brightness per frame (`None` when unvoiced), aligned with `pitch_history`.
     pub brightness_history: Vec<Option<f32>>,
@@ -93,6 +98,7 @@ impl Default for State {
             listening: true,
             status: Status::Starting,
             latest: Analysis::default(),
+            pitch_tracker: PitchTracker::default(),
             pitch_history: Vec::new(),
             brightness_history: Vec::new(),
             level_history: Vec::new(),
@@ -211,6 +217,7 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
             };
             if !state.listening {
                 state.latest = Analysis::default();
+                state.pitch_tracker = PitchTracker::default();
             }
         }
         Message::ResetSession => {
@@ -220,6 +227,7 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
             state.level_history.clear();
             state.formant_trail.clear();
             state.centroid_ema = None;
+            state.pitch_tracker = PitchTracker::default();
         }
         Message::ConfigLoaded(cfg, problem) => {
             state.targets = cfg.targets.sanitized();
@@ -257,6 +265,7 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
                 state.input_device = choice.id;
                 // Changing the subscription's device restarts capture on the new one.
                 state.latest = Analysis::default();
+                state.pitch_tracker = PitchTracker::default();
                 state.notice = None;
                 if state.listening {
                     state.status = Status::Starting;
@@ -280,7 +289,8 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
             state.status = Status::Error(e);
             state.listening = false;
         }
-        Message::Audio(audio::Event::Frame(a)) => {
+        Message::Audio(audio::Event::Frame(mut a)) => {
+            a.pitch_hz = state.pitch_tracker.push(a.pitch_hz);
             if let Some(hz) = a.pitch_hz {
                 state.range.observe(hz);
             }
@@ -443,6 +453,23 @@ mod tests {
         }))
     }
 
+    /// Enough identical frames for the pitch tracker to lock on or let go.
+    fn settle(s: &mut State, hz: Option<f32>) {
+        for _ in 0..4 {
+            let _ = update(s, frame(hz));
+        }
+    }
+
+    #[test]
+    fn pitch_spike_does_not_widen_range_or_reach_the_graph() {
+        let mut s = State::default();
+        settle(&mut s, Some(200.0));
+        let _ = update(&mut s, frame(Some(65.0)));
+        assert_eq!(s.range.min_hz, Some(200.0));
+        assert_eq!(s.latest.pitch_hz, Some(200.0));
+        assert_eq!(s.pitch_history.last(), Some(&Some(200.0)));
+    }
+
     #[test]
     fn config_loaded_applies_sanitized_targets_and_notice() {
         let mut s = State::default();
@@ -543,7 +570,7 @@ mod tests {
                 sample_rate: 48_000,
             }),
         );
-        let _ = update(&mut s, frame(Some(200.0)));
+        settle(&mut s, Some(200.0));
         let pick = DeviceChoice {
             id: Some("usb-mic".into()),
             label: "USB Mic".into(),
@@ -643,11 +670,16 @@ mod tests {
     fn frames_update_range_and_history_with_gaps() {
         let mut s = State::default();
         for hz in [Some(200.0), None, Some(150.0)] {
-            let _ = update(&mut s, frame(hz));
+            settle(&mut s, hz);
         }
         assert_eq!(s.range.min_hz, Some(150.0));
         assert_eq!(s.range.max_hz, Some(200.0));
-        assert_eq!(s.pitch_history, vec![Some(200.0), None, Some(150.0)]);
+        // Onset delay, hold, gap, then the new note.
+        let (a, b) = (Some(200.0), Some(150.0));
+        assert_eq!(
+            s.pitch_history,
+            vec![None, None, a, a, a, a, a, None, None, None, b, b]
+        );
     }
 
     #[test]
@@ -665,7 +697,7 @@ mod tests {
     #[test]
     fn toggle_and_reset() {
         let mut s = State::default();
-        let _ = update(&mut s, frame(Some(180.0)));
+        settle(&mut s, Some(180.0));
         let _ = update(&mut s, Message::ToggleListening);
         assert!(!s.listening);
         assert_eq!(s.status, Status::Stopped);

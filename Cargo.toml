@@ -28,3 +28,10 @@ path = "src/lib.rs"
 [[bench]]
 name = "dsp"
 harness = false
+
+# Real-time DSP and canvas drawing cannot keep up unoptimised, so optimise dev builds too.
+[profile.dev.package.voicetools]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 3

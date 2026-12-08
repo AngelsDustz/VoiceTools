@@ -74,7 +74,7 @@ src/
     formants.rs      // LPC, Levinson-Durbin, root finding -> F1..F3
     spectrum.rs      // windowing, FFT, spectrogram column
     level.rs         // RMS / dBFS
-    smoothing.rs     // median/EMA filters (octave-jump rejection still TODO)
+    smoothing.rs     // median/EMA filters, PitchTracker (onset/jump rejection, short-gap hold)
   domain/
     notes.rs         // Hz <-> MIDI <-> note name, cents
     range.rs         // session range tracking (min/max/sustained)
@@ -104,7 +104,7 @@ Keep this structure unless there's a reason. If you change it, update this file.
 - **Range tab**: session low/high, a piano-roll-style range bar, and history from saved sessions.
 - **Settings tab**: input device, target presets and custom targets (set by Hz or by note, always stored in Hz), pitch display order ("Note (Hz)" or "Hz (Note)", applied to all pitch readouts; graph axes stay in Hz), smoothing strength, analysis window, and theme.
 - A persistent footer or header shows mic status, session timer, and start/stop/reset.
-- Plots are drawn with iced `canvas`. Unvoiced or silent frames **must show as gaps**, not as zero or stale values.
+- Plots are drawn with iced `canvas`. Unvoiced or silent frames **must show as gaps**, not as zero or stale values. The one exception: `PitchTracker` holds the last pitch over dropouts of ~30 ms or less.
 
 ## DSP notes and pitfalls
 

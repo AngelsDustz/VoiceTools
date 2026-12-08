@@ -41,6 +41,33 @@ impl Default for Analysis {
 pub const WINDOW: usize = 2048;
 pub const HOP: usize = 512;
 
+/// Cuts a stream of arbitrarily sized chunks into overlapping windows: one per `HOP` samples
+/// once `WINDOW` samples have arrived. Keeps the frame rate independent of the capture buffer.
+#[derive(Debug, Default)]
+pub struct Framer {
+    window: Vec<f32>,
+    since_hop: usize,
+}
+
+impl Framer {
+    pub fn push(&mut self, mut input: &[f32], mut on_window: impl FnMut(&[f32])) {
+        while !input.is_empty() {
+            let (head, tail) = input.split_at((HOP - self.since_hop).min(input.len()));
+            input = tail;
+            self.window.extend_from_slice(head);
+            self.since_hop += head.len();
+            if self.since_hop == HOP {
+                self.since_hop = 0;
+                let excess = self.window.len().saturating_sub(WINDOW);
+                self.window.drain(..excess);
+                if self.window.len() == WINDOW {
+                    on_window(&self.window);
+                }
+            }
+        }
+    }
+}
+
 /// Analyse one window. Silent frames are gated before pitch detection.
 pub fn analyze(window: &[f32], sample_rate: f32, cfg: &pitch::PitchConfig) -> Analysis {
     let rms = level::rms(window);
@@ -61,5 +88,27 @@ pub fn analyze(window: &[f32], sample_rate: f32, cfg: &pitch::PitchConfig) -> An
         // Formants are only meaningful on voiced frames.
         centroid_hz: spectrum::centroid(&spectrum::magnitude(window), sample_rate, 5000.0),
         formants: est.and_then(|_| formants::estimate(window, sample_rate)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framer_emits_one_window_per_hop_for_any_chunk_size() {
+        let input: Vec<f32> = (0..HOP * 20).map(|i| i as f32).collect();
+        for chunk in [100, HOP, 1024, 4096] {
+            let mut framer = Framer::default();
+            let mut starts = Vec::new();
+            for c in input.chunks(chunk) {
+                framer.push(c, |w| {
+                    assert_eq!(w.len(), WINDOW);
+                    starts.push(w[0] as usize);
+                });
+            }
+            let want: Vec<usize> = (0..=20 - WINDOW / HOP).map(|k| k * HOP).collect();
+            assert_eq!(starts, want, "chunk {chunk}");
+        }
     }
 }
