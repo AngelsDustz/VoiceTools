@@ -50,14 +50,21 @@ fn legend_item<'a>(color: fn(&iced::Theme) -> iced::Color, label: &'a str) -> El
 }
 
 pub fn view(s: &State) -> Element<'_, Message> {
-    let fmt_hz = |v: Option<f32>| v.map_or("—".to_string(), |hz| format!("{hz:.0}"));
-
-    let (note, pitch_detail) = match s.latest.pitch_hz {
+    let (pitch_value, pitch_detail) = match s.latest.pitch_hz {
         Some(hz) => {
             let (name, cents) = notes::describe(hz);
-            (name, format!("{hz:.0} Hz · {cents:+.0} ct"))
+            let (first, second) = s.pitch_format.order(name, format!("{hz:.0} Hz"));
+            (first, format!("{second} · {cents:+.0} ct"))
         }
         None => ("—".to_string(), "no voiced pitch".to_string()),
+    };
+
+    let (range_value, range_detail) = match (s.range.min_hz, s.range.max_hz) {
+        (Some(lo), Some(hi)) => s.pitch_format.order(
+            format!("{}–{}", notes::describe(lo).0, notes::describe(hi).0),
+            format!("{lo:.0}–{hi:.0} Hz"),
+        ),
+        _ => ("—".to_string(), "no voiced pitch yet".to_string()),
     };
 
     let (res_value, res_detail) = match s.brightness() {
@@ -73,7 +80,7 @@ pub fn view(s: &State) -> Element<'_, Message> {
     let meter = progress_bar(0.0..=1.0, level).girth(8).style(style::meter);
 
     let stats = row![
-        stat_card("PITCH", note, pitch_detail, None),
+        stat_card("PITCH", pitch_value, pitch_detail, None),
         stat_card("RESONANCE", res_value, res_detail, None),
         stat_card(
             "VOLUME",
@@ -81,12 +88,7 @@ pub fn view(s: &State) -> Element<'_, Message> {
             "relative to full scale".into(),
             Some(meter.into()),
         ),
-        stat_card(
-            "SESSION RANGE",
-            format!("{}–{}", fmt_hz(s.range.min_hz), fmt_hz(s.range.max_hz)),
-            "Hz, lowest–highest".into(),
-            None,
-        ),
+        stat_card("SESSION RANGE", range_value, range_detail, None),
     ]
     .spacing(SP_4);
 

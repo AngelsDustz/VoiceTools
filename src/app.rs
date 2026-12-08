@@ -2,7 +2,11 @@
 //! `update` and `view` are pure; all I/O lives behind `Task`s and `Subscription`s.
 
 use crate::audio::{self, DeviceChoice, InputDevice};
-use crate::domain::{range::Range, targets::Targets};
+use crate::domain::{
+    notes::PitchFormat,
+    range::Range,
+    targets::{TargetUnit, Targets},
+};
 use crate::dsp::{Analysis, smoothing};
 use crate::storage::config::{self, Config};
 use crate::ui::{style, tabs, theme::AppTheme};
@@ -73,6 +77,8 @@ pub struct State {
     /// Saved input device id; `None` = system default.
     pub input_device: Option<String>,
     pub theme: AppTheme,
+    pub pitch_format: PitchFormat,
+    pub target_unit: TargetUnit,
     pub devices: Vec<InputDevice>,
     /// Capture waits for the saved config so it opens the right device first time.
     pub config_loaded: bool,
@@ -96,6 +102,8 @@ impl Default for State {
             targets: Targets::default(),
             input_device: None,
             theme: AppTheme::default(),
+            pitch_format: PitchFormat::default(),
+            target_unit: TargetUnit::default(),
             devices: Vec::new(),
             config_loaded: false,
             notice: None,
@@ -121,6 +129,8 @@ impl State {
             targets: self.targets.clone(),
             input_device: self.input_device.clone(),
             theme: self.theme,
+            pitch_format: self.pitch_format,
+            target_unit: self.target_unit,
             ..Config::default()
         }
     }
@@ -143,6 +153,8 @@ pub enum Message {
     RefreshDevices,
     DeviceSelected(DeviceChoice),
     ThemeSelected(AppTheme),
+    PitchFormatSelected(PitchFormat),
+    TargetUnitSelected(TargetUnit),
 }
 
 /// Append, dropping the oldest entries beyond `HISTORY_LEN`.
@@ -213,6 +225,8 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
             state.targets = cfg.targets.sanitized();
             state.input_device = cfg.input_device;
             state.theme = cfg.theme;
+            state.pitch_format = cfg.pitch_format;
+            state.target_unit = cfg.target_unit;
             state.config_loaded = true;
             state.notice = problem;
         }
@@ -226,6 +240,14 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
         Message::ConfigSaved(result) => state.notice = result.err(),
         Message::ThemeSelected(theme) => {
             state.theme = theme;
+            return save_config(state.to_config());
+        }
+        Message::PitchFormatSelected(format) => {
+            state.pitch_format = format;
+            return save_config(state.to_config());
+        }
+        Message::TargetUnitSelected(unit) => {
+            state.target_unit = unit;
             return save_config(state.to_config());
         }
         Message::DevicesLoaded(devices) => state.devices = devices,
@@ -586,6 +608,23 @@ mod tests {
         };
         let _ = update(&mut s, Message::ConfigLoaded(cfg, None));
         assert_eq!(s.theme, AppTheme::MaterialLight);
+    }
+
+    #[test]
+    fn pitch_format_selection_applies_and_loads_from_config() {
+        let mut s = State::default();
+        let _ = update(&mut s, Message::PitchFormatSelected(PitchFormat::HzFirst));
+        assert_eq!(s.to_config().pitch_format, PitchFormat::HzFirst);
+        let _ = update(&mut s, Message::ConfigLoaded(Config::default(), None));
+        assert_eq!(s.pitch_format, PitchFormat::NoteFirst);
+    }
+
+    #[test]
+    fn target_unit_selection_leaves_targets_alone() {
+        let mut s = State::default();
+        let _ = update(&mut s, Message::TargetUnitSelected(TargetUnit::Note));
+        assert_eq!(s.to_config().target_unit, TargetUnit::Note);
+        assert_eq!(s.targets, Targets::default());
     }
 
     #[test]

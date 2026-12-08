@@ -1,4 +1,6 @@
-//! Hz <-> MIDI <-> note name.
+//! Hz <-> MIDI <-> note name, and how pitches are written out.
+
+use serde::{Deserialize, Serialize};
 
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -21,6 +23,41 @@ pub fn describe(hz: f32) -> (String, f32) {
     (format!("{}{}", NAMES[idx], octave), (m - nearest) * 100.0)
 }
 
+/// Which of the two readings of a pitch comes first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PitchFormat {
+    #[default]
+    NoteFirst,
+    HzFirst,
+}
+
+impl PitchFormat {
+    pub const ALL: [PitchFormat; 2] = [PitchFormat::NoteFirst, PitchFormat::HzFirst];
+
+    /// Put a note text and an Hz text in (primary, secondary) order.
+    pub fn order(self, note: String, hz: String) -> (String, String) {
+        match self {
+            PitchFormat::NoteFirst => (note, hz),
+            PitchFormat::HzFirst => (hz, note),
+        }
+    }
+
+    /// One-line form: "A3 (220 Hz)" or "220 Hz (A3)".
+    pub fn label(self, hz: f32, decimals: usize) -> String {
+        let (a, b) = self.order(describe(hz).0, format!("{hz:.decimals$} Hz"));
+        format!("{a} ({b})")
+    }
+}
+
+impl std::fmt::Display for PitchFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            PitchFormat::NoteFirst => "Note (Hz)",
+            PitchFormat::HzFirst => "Hz (Note)",
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -38,6 +75,12 @@ mod tests {
         let (n, c) = describe(midi_to_hz(60.0 + 0.3));
         assert_eq!(n, "C4");
         assert!((c - 30.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn label_follows_the_chosen_order() {
+        assert_eq!(PitchFormat::NoteFirst.label(220.0, 0), "A3 (220 Hz)");
+        assert_eq!(PitchFormat::HzFirst.label(220.0, 1), "220.0 Hz (A3)");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! User settings, stored as versioned JSON in the XDG config dir.
 
-use crate::domain::targets::Targets;
+use crate::domain::notes::PitchFormat;
+use crate::domain::targets::{TargetUnit, Targets};
 use crate::ui::theme::AppTheme;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +17,8 @@ pub struct Config {
     /// Saved input device id; `None` = system default.
     pub input_device: Option<String>,
     pub theme: AppTheme,
+    pub pitch_format: PitchFormat,
+    pub target_unit: TargetUnit,
 }
 
 impl Default for Config {
@@ -25,6 +28,8 @@ impl Default for Config {
             targets: Targets::default(),
             input_device: None,
             theme: AppTheme::default(),
+            pitch_format: PitchFormat::default(),
+            target_unit: TargetUnit::default(),
         }
     }
 }
@@ -82,6 +87,8 @@ mod tests {
         c.targets.pitch_hz = (180.0, 240.0);
         c.input_device = Some("alsa_input.usb-mic".into());
         c.theme = AppTheme::OceanLight;
+        c.pitch_format = PitchFormat::HzFirst;
+        c.target_unit = TargetUnit::Note;
         save(&p, &c).unwrap();
         assert_eq!(load(&p), (c, None));
 
@@ -102,6 +109,8 @@ mod tests {
         assert_eq!(err, None);
         assert_eq!(c.input_device, None);
         assert_eq!(c.theme, AppTheme::default());
+        assert_eq!(c.pitch_format, PitchFormat::default());
+        assert_eq!(c.target_unit, TargetUnit::default());
         assert_eq!(c.targets.pitch_hz, (150.0, 200.0));
         let _ = fs::remove_dir_all(dir);
     }

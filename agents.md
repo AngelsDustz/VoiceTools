@@ -102,7 +102,7 @@ Keep this structure unless there's a reason. If you change it, update this file.
 - **Pitch tab**: big current note and Hz, cents offset, scrolling pitch graph with target band, and a volume meter.
 - **Resonance tab**: F1/F2/F3 numbers, F1/F2 vowel-space plot (trail plus target zone), spectrogram with LPC envelope overlay, and a brightness score.
 - **Range tab**: session low/high, a piano-roll-style range bar, and history from saved sessions.
-- **Settings tab**: input device, target presets and custom targets, smoothing strength, analysis window, and theme.
+- **Settings tab**: input device, target presets and custom targets (set by Hz or by note, always stored in Hz), pitch display order ("Note (Hz)" or "Hz (Note)", applied to all pitch readouts; graph axes stay in Hz), smoothing strength, analysis window, and theme.
 - A persistent footer or header shows mic status, session timer, and start/stop/reset.
 - Plots are drawn with iced `canvas`. Unvoiced or silent frames **must show as gaps**, not as zero or stale values.
 
